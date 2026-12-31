@@ -8,106 +8,154 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are to be interpreted 
 
 ## 1. Purpose
 
-CryptoDataStore seals files into an encrypted container that can be stored in plain sight. A matching key file, and optionally a password, are required to open it. Detached recovery data can restore missing or damaged container bytes after long-term storage. After any repair, authenticated decryption is the only proof that the opened files are the files that were sealed.
+CryptoDataStore turns files into a quantum-safe sealed object, protects that object with PAR2 recovery data, and lets the pieces live on open platforms or write-once media so the original can be reconstituted from any sufficient surviving set.
+
+A matching key file, and optionally a password, are required to open the reconstituted object. After any repair, authenticated decryption is the proof that the opened files are the files that were sealed.
 
 ## 2. Scope
 
 ### 2.1 In scope
 
-- Seal one or more files into a versioned container
-- Open a container with the matching key file and, when required, the password
-- Protect container bytes with detached forward error correction
-- Support a user-owned ledger of locations and non-secret indicators
-- Fail closed on any cryptographic, format, or recovery error
+- Pack one or more files into a versioned payload
+- Seal the payload with AES-256-GCM
+- Protect the sealed bytes with a PAR2 recovery set
+- Split the sealed object and recovery output into droppable volumes
+- Place volumes on open platforms or write-once media
+- Gather surviving volumes, rebuild the sealed object, and open it
+- Record locations and non-secret indicators in a user-owned ledger
+- Fail closed on any cryptographic, format, recovery, or gather error
 
 ### 2.2 Out of scope for version 1
 
 - Recovery of a lost key file or forgotten password
 - Protection of a computer that is already compromised during seal or open
-- Hiding the existence of a container
+- Hiding the existence of stored volumes
 - Multi-user sharing and key escrow
+- Public-key encryption and recipient key wrapping
 - Secure erasure of original plaintext
-- Forward error correction of unencrypted source files
+- PAR2 protection of unencrypted source files
 
-Plaintext durability, if wanted, is a separate backup process. It is not part of the container format.
+Plaintext durability, if wanted, is a separate backup process. It is not part of this format.
 
 ## 3. Terms
 
 | Term | Meaning |
 | --- | --- |
 | Payload | The archive of source files, optionally compressed, before encryption |
-| Container | The sealed object: header, ciphertext, and authentication tag |
-| Key file | Secret file the user possesses. One key file belongs to one container |
+| Sealed object | Header, ciphertext, and authentication tag. File form: `.cds` |
+| Key file | Secret file the user possesses. One key file belongs to one sealed object |
 | Password | Optional secret the user knows. Used only to wrap the data key |
-| Data key | Random 256-bit key that encrypts one container |
-| Ledger | User-owned inventory of containers, locations, and non-secret indicators |
-| Recovery set | Detached Reed-Solomon data computed over sealed container bytes |
-| Seal | Create payload, encrypt, write container, write key file, write recovery set |
-| Open | Repair if needed, authenticate, decrypt, and extract files |
+| Data key | Random 256-bit key that encrypts one sealed object |
+| Data volume | One droppable piece of the sealed object |
+| Recovery set | PAR2 index and recovery volumes computed over the data volumes |
+| Survival set | The data volumes, recovery set, and manifest for one sealed object |
+| Manifest | Non-secret inventory of one survival set |
+| Ledger | User-owned inventory of survival sets, locations, and non-secret indicators |
+| Failure domain | One platform, host, plate, or other place that can fail independently |
+| Seal | Pack, encrypt, split, create PAR2 data, write the key file and manifest |
+| Gather | Collect surviving volumes from recorded locations |
+| Rebuild | PAR2-repair missing or damaged volumes and reassemble the sealed object |
+| Open | Rebuild if needed, authenticate, decrypt, and extract files |
 | Fail closed | Stop and emit no plaintext |
 
-## 4. Responsibilities
+## 4. Components
+
+A conforming system is built from these components. Each component MUST perform only the job named here.
+
+| Component | Job |
+| --- | --- |
+| Packer | Turn source files into one archive payload |
+| Sealer | Encrypt and authenticate the payload; write the key file |
+| Splitter | Cut the sealed object into data volumes |
+| Recovery encoder | Build a PAR2 set over the data volumes |
+| Placement | Record where each volume, key file, manifest, and ledger copy lives |
+| Gatherer | Collect surviving volumes from any listed place |
+| Rebuilder | PAR2-repair, reassemble the sealed object, and verify SHA-256 |
+| Opener | Authenticate, decrypt, and unpack |
+| Ledger | Store identifiers, locations, hashes, and non-secret indicators |
+
+Open platforms and glass media store opaque volumes. They MUST NOT be required to understand the payload, the key file, or the password.
+
+## 5. Responsibilities
 
 The user is responsible for:
 
 - Custody and backup of key files
 - Custody of passwords
 - Custody and backup of the ledger
-- Choosing where containers, key files, and recovery sets are stored
-- Using a unique password for each password-protected container
+- Choosing failure domains for volumes, key files, and manifests
+- Using a unique password for each password-protected sealed object
 
 The software is responsible for:
 
 - Generating unique container identifiers, data keys, salts, and nonces
 - Using only the algorithms named in this specification
-- Authenticating every container
-- Refusing to open a container when authentication fails
-- Writing no data key and no password into the ledger, container, or recovery set
+- Creating a survival set that meets the declared survival policy
+- Authenticating every sealed object
+- Refusing to open a sealed object when authentication fails
+- Writing no data key and no password into the ledger, manifest, volumes, or recovery set
 
 User custody of secrets does not permit the software to offer unauthenticated encryption, reused nonces, or silent success after a failed check.
 
-## 5. Security properties
+## 6. Security and durability properties
 
 A correct implementation MUST provide all of the following:
 
-1. **Confidentiality.** Container bytes, recovery-set bytes, and ledger records MUST NOT reveal payload contents to a party that lacks the required secrets.
-2. **Authenticity.** Open MUST succeed only if the container header, ciphertext, and tag authenticate under the data key.
+1. **Confidentiality.** Volume bytes, recovery bytes, manifest records, and ledger records MUST NOT reveal payload contents to a party that lacks the required secrets.
+2. **Authenticity.** Open MUST succeed only if the sealed header, ciphertext, and tag authenticate under the data key.
 3. **Possession.** Open MUST require the matching key file.
 4. **Optional knowledge.** When password mode is used, open MUST also require the password.
-5. **Durability.** Seal MUST create a recovery set. That recovery set MAY restore missing or damaged container bytes up to the configured recovery capacity.
-6. **Fail-closed behaviour.** Wrong secrets, unknown format values, failed authentication, or insufficient recovery data MUST produce an error and no output files.
+5. **Durability.** Seal MUST create a survival set that can rebuild the sealed object after the declared volume losses.
+6. **Completeness.** After rebuild, PAR2 checks, SHA-256, and AES-GCM MUST all succeed before any file is written.
+7. **Fail-closed behaviour.** Wrong secrets, unknown format values, failed authentication, insufficient surviving volumes, or a failed completeness check MUST produce an error and no output files.
 
 These properties are independent:
 
 - Encryption provides confidentiality and authenticity.
 - The key file provides possession.
 - The password, when used, provides knowledge.
-- Recovery data provides durability.
-- The ledger provides inventory.
+- PAR2 provides repair and a damage check.
+- SHA-256 confirms the rebuilt sealed bytes.
+- AES-GCM proves the opened payload.
+- The ledger and manifest provide inventory and placement.
 
-Recovery data MUST NOT be treated as proof of authenticity. A successful repair MUST still be followed by authenticated decryption. Authenticated decryption MUST NOT be treated as a repair method. A container with missing bytes MUST be repaired, or open MUST fail.
+PAR2 MUST NOT be treated as proof of authenticity. A successful PAR2 repair MUST still be followed by SHA-256 verification and authenticated decryption. Authenticated decryption MUST NOT be treated as a repair method.
 
-## 6. Threat model
+## 7. Quantum-safe statement
 
-### 6.1 Attackers and faults in scope
+Version 1 protects stored objects with symmetric cryptography and SHA-256.
 
-- A party that obtains the container and recovery set, but not the key file
-- A party that obtains the container, recovery set, and key file, when password mode is on, but not the password
-- Accidental bit rot, truncation, or missing slices during storage or transfer
+- Payload encryption and key wrap use AES-256-GCM.
+- Identity and authenticity hashes use SHA-256.
+- PAR2 CRC32 and MD5 are used only as PAR2 damage checks.
+
+AES-256 is the version 1 quantum-safe cipher for stored files. Version 1 uses no RSA, Diffie-Hellman, ECDH, or ECDSA. Public-key post-quantum algorithms, including ML-KEM, are out of scope until a later version adds recipient key wrapping.
+
+“Internal” custody means key files and passwords stay under the user's control. Open platforms MAY hold data volumes, recovery volumes, and manifests. They MUST NOT hold the key file.
+
+## 8. Threat model
+
+### 8.1 Attackers and faults in scope
+
+- A party that obtains volumes, recovery data, and the manifest, but not the key file
+- A party that obtains those public objects and the key file, when password mode is on, but not the password
+- Accidental bit rot, truncation, missing slices, or a broken write-once plate
+- Loss of any one failure domain under the default survival policy
 - A storage host that can read every blob it stores
 
-### 6.2 Required handling
+### 8.2 Required handling
 
-- Containers and recovery sets MAY be stored on untrusted hosts
-- Key files MUST be stored separately from containers
+- Data volumes, recovery volumes, and manifests MAY be stored on untrusted hosts
+- Key files MUST be stored separately from public volumes
 - In password mode, the password MUST be kept separately from the key file
-- The ledger SHOULD be stored separately from containers and MUST NOT contain secrets
+- The ledger SHOULD be stored separately from public volumes and MUST NOT contain secrets
+- Recovery volumes MUST be placed so that loss of one failure domain cannot destroy every copy of both data and recovery material needed for rebuild
 
-### 6.3 Explicitly not claimed
+### 8.3 Explicitly not claimed
 
-Version 1 does not claim security if the attacker has the key file and, when required, the password. It does not claim security on a compromised endpoint. It does not claim that a forgotten password can be recovered.
+Version 1 does not claim security if the attacker has the key file and, when required, the password. It does not claim security on a compromised endpoint. It does not claim that a forgotten password can be recovered. It does not claim rebuild after losses beyond the declared survival policy.
 
-## 7. Algorithms
+## 9. Algorithms
 
 Version 1 uses a closed algorithm set. The user MUST NOT supply an arbitrary algorithm name.
 
@@ -117,8 +165,9 @@ Version 1 uses a closed algorithm set. The user MUST NOT supply an arbitrary alg
 | Key wrap, password mode | AES-256-GCM | same identifier |
 | Password KDF | Argon2id, version 1.3 | `kdf_id = 1` |
 | Payload compression | zlib wrapper, RFC 1950 | header flag `compressed` |
-| Recovery coding | Cauchy Reed-Solomon over GF(2^16) | `recovery_id = 1` |
-| Slice, container, and identity hash | SHA-256 | used by the recovery set and ledger |
+| Recovery coding | PAR2, Parity Volume Set Specification 2.0 | `recovery_id = 1` |
+| Sealed-object identity hash | SHA-256 | used by the manifest and ledger |
+| PAR2 damage checks | CRC32 and MD5, as required by PAR2 | used only inside PAR2 |
 
 Rules:
 
@@ -126,6 +175,7 @@ Rules:
 - Open MUST reject any unknown `format_version`, `algorithm_id`, `kdf_id`, or `recovery_id`.
 - Unauthenticated modes, including AES-ECB, AES-CBC without a MAC, and raw XOR, MUST NOT be offered.
 - Later format versions MAY add algorithms. They MUST assign new identifiers and MUST keep version 1 readable.
+- PAR2 encoding and decoding MUST follow the PAR2 specification. This document does not redefine PAR2 packet layouts.
 
 AES-256-GCM parameters:
 
@@ -143,7 +193,7 @@ Argon2id parameters for version 1:
 
 All keys, salts, nonces, and container identifiers MUST come from a cryptographically secure random number generator.
 
-## 8. Secrets and uniqueness
+## 10. Secrets and uniqueness
 
 Each seal operation MUST create:
 
@@ -159,32 +209,32 @@ Password mode MUST also create:
 
 Uniqueness rules:
 
-- A data key MUST be used for exactly one container.
-- A payload nonce MUST be used with a given data key only once. Because each container has a unique data key, a random 12-byte nonce is sufficient for version 1.
-- The user MUST use a unique password for each password-mode container. The software cannot enforce password uniqueness. The ledger MUST record that a password is required, and MAY record a hint. The hint MUST NOT be the password.
+- A data key MUST be used for exactly one sealed object.
+- A payload nonce MUST be used with a given data key only once. Because each sealed object has a unique data key, a random 12-byte nonce is sufficient for version 1.
+- The user MUST use a unique password for each password-mode sealed object. The software cannot enforce password uniqueness. The ledger MUST record that a password is required, and MAY record a hint. The hint MUST NOT be the password.
 - A password MUST be encoded as UTF-8 bytes. The implementation MUST NOT trim, case-fold, or otherwise normalise the password before key derivation.
-- Re-sealing the same source files MUST produce a new `container_id`, data key, nonce, and key file.
+- Re-sealing the same source files MUST produce a new `container_id`, data key, nonce, key file, and survival set.
 - An implementation MUST refuse to overwrite an existing key file unless the user explicitly requests replacement. Replacement MUST still generate new secrets.
 
-## 9. Modes
+## 11. Modes
 
 Version 1 has exactly two modes.
 
-### 9.1 Key-file mode
+### 11.1 Key-file mode
 
-Open requires the container and the matching key file.
+Open requires the rebuilt sealed object and the matching key file.
 
-The key file stores the data key. Anyone who obtains that key file can open the container. The user MUST protect the key file as a secret.
+The key file stores the data key. Anyone who obtains that key file can open the sealed object. The user MUST protect the key file as a secret.
 
-### 9.2 Password mode
+### 11.2 Password mode
 
-Open requires the container, the matching key file, and the password.
+Open requires the rebuilt sealed object, the matching key file, and the password.
 
-The key file stores a wrapped data key. The password unwraps it. Possession of the key file alone MUST NOT open the container. Knowledge of the password alone MUST NOT open the container.
+The key file stores a wrapped data key. The password unwraps it. Possession of the key file alone MUST NOT open the sealed object. Knowledge of the password alone MUST NOT open the sealed object.
 
-The mode is chosen at seal time and recorded in both the container header and the key file. Open MUST reject a container and key file whose modes or `container_id` values differ.
+The mode is chosen at seal time and recorded in the sealed header, the key file, and the manifest. Open MUST reject objects whose modes or `container_id` values differ.
 
-## 10. Payload
+## 12. Payload
 
 The payload is a binary archive of one or more files.
 
@@ -208,13 +258,15 @@ Rules:
 - Compression MUST occur before encryption. Ciphertext MUST NOT be compressed.
 - If `compressed` is set, open MUST decompress with the same zlib wrapper before parsing the archive.
 
-## 11. Container format
+## 13. Sealed object format
 
-File extension: `.cds`
+Assembled file extension: `.cds`
 
 All integers are unsigned and big-endian. The header is authenticated as AES-GCM additional authenticated data. The header is not encrypted.
 
-### 11.1 Header
+The sealed object is the cryptographic unit. Storage and rebuild operate on its data volumes. Open operates on the reassembled sealed object.
+
+### 13.1 Header
 
 | Offset | Field | Size | Value |
 | --- | --- | --- | --- |
@@ -236,14 +288,14 @@ Header length is 46 bytes.
 | 1 | `compressed` | Payload was zlib-compressed before encryption |
 | 2-15 | reserved | MUST be zero on seal. Open MUST reject any non-zero reserved bit |
 
-### 11.2 Body
+### 13.2 Body
 
 | Field | Size |
 | --- | --- |
 | `ciphertext` | `ciphertext_len` |
 | `tag` | 16 |
 
-Seal:
+Seal of the cryptographic object:
 
 1. Build the header with `ciphertext_len` equal to the payload length. AES-GCM ciphertext length equals plaintext length.
 2. Encrypt the payload with the data key and `nonce`, using the 46-byte header as AAD.
@@ -251,13 +303,13 @@ Seal:
 
 Open MUST authenticate the tag before releasing any plaintext. If authentication fails, the implementation MUST fail closed.
 
-## 12. Key file format
+## 14. Key file format
 
 File extension: `.cdskey`
 
 All integers are unsigned and big-endian.
 
-### 12.1 Common prefix
+### 14.1 Common prefix
 
 | Offset | Field | Size | Value |
 | --- | --- | --- | --- |
@@ -265,15 +317,15 @@ All integers are unsigned and big-endian.
 | 4 | `format_version` | 2 | `1` |
 | 6 | `algorithm_id` | 2 | `1` |
 | 8 | `flags` | 2 | Bit 0 = `password_mode`. Other bits MUST be zero |
-| 10 | `container_id` | 16 | MUST match the container |
+| 10 | `container_id` | 16 | MUST match the sealed object |
 
-### 12.2 Key-file mode body
+### 14.2 Key-file mode body
 
 | Field | Size | Description |
 | --- | --- | --- |
 | `data_key` | 32 | Raw data key |
 
-### 12.3 Password-mode body
+### 14.3 Password-mode body
 
 | Field | Size | Description |
 | --- | --- | --- |
@@ -294,92 +346,122 @@ Open in password mode:
 2. Unwrap `wrapped_key` with AES-256-GCM.
 3. If unwrap authentication fails, fail closed. Do not attempt payload decryption with a guessed key.
 
-## 13. Recovery set
+## 15. Survival set
 
-File extension: `.cdsrec`
+The public drop format is the survival set. The assembled `.cds` file is the sealed object that the survival set protects and rebuilds.
 
-The recovery set is detached. It is computed over the exact sealed container bytes, from the first header byte through the last tag byte.
+### 15.1 Data volumes
 
-### 13.1 Purpose
+After the sealed object is written, the splitter MUST cut it into `data_volume_count` data volumes.
 
-The recovery set restores container bytes. It does not decrypt, authenticate, or identify the user.
+Default: `data_volume_count = 4`.
 
-### 13.2 Coding
+Rules:
 
-- Split the container into `data_slice_count` slices of `slice_size` bytes.
-- The last data slice MUST be padded with zeros to `slice_size`. The padding is not part of the container. After repair, the container MUST be truncated to `container_len`.
-- Produce `recovery_slice_count` recovery slices with the Cauchy Reed-Solomon construction in section 13.2.1.
-- Any `data_slice_count` intact slices from the combined set of data and recovery slices MUST be sufficient to reconstruct the container.
+- `data_volume_count` MUST be at least 2.
+- Volume `i` contains a contiguous byte range of the sealed object.
+- Volumes MUST be consecutive, non-overlapping, and cover every sealed byte.
+- The first `data_volume_count - 1` volumes SHOULD be as equal in length as possible.
+- Data volume file names MUST be `{container_id_hex}.d{nnnn}`, where `container_id_hex` is the lowercase hex encoding of `container_id` and `nnnn` is the 1-based volume number, zero-padded to 4 digits.
+- Each data volume is a PAR2 input file in the recovery set.
 
-Version 1 defaults:
+### 15.2 PAR2 recovery set
 
-- `slice_size` = 65536 when `container_len` is at least 65536. When `container_len` is smaller than 65536, `slice_size` = `container_len`, or `container_len + 1` if `container_len` is odd.
-- `recovery_slice_count` = max(1, ceil(`data_slice_count` / 10))
+The recovery encoder MUST create a PAR2 recovery set over the data volumes.
 
-The user MAY request a higher recovery count at seal time. The chosen values MUST be stored in the recovery set.
+Rules:
 
-Slice rules:
+- `recovery_id = 1` means PAR2 as defined by the Parity Volume Set Specification 2.0.
+- PAR2 slice size MUST be a multiple of 4.
+- The PAR2 index file MUST be named `{container_id_hex}.par2`.
+- PAR2 recovery volumes MUST use the PAR2 client naming form `{container_id_hex}.vol{start}+{count}.par2`.
+- PAR2 MUST treat every data volume as a recovery-set input file.
+- The manifest MAY be a PAR2 non-recovery input file. If it is included, damage to the manifest can be repaired. Manifest copies MUST still be stored as section 16 requires.
+- Default redundancy MUST satisfy the survival policy in section 15.3.
+- The user MAY request higher redundancy at seal time.
 
-- `slice_size` MUST be even and at least 2.
-- `data_slice_count` MUST equal `ceil(container_len / slice_size)`.
-- `data_slice_count + recovery_slice_count` MUST be at most 65535.
-- If the default `slice_size` would break the previous rule, seal MUST increase `slice_size` to the smallest even value that keeps the total slice count within 65535.
-- Default recovery capacity repairs partial damage. It does not rebuild a container that is entirely missing. A user who needs reconstruction from the recovery set alone MUST set `recovery_slice_count` to at least `data_slice_count`.
+PAR2 already stores CRC32 and MD5 for slices and packets, and it keeps a repaired file only when the PAR2 file checks succeed. Those checks detect accidental damage. They are step 1 of the verification ladder in section 17.
 
-### 13.2.1 Cauchy Reed-Solomon parameters
+### 15.3 Survival policy
 
-`recovery_id = 1` MUST use this construction and no other:
+Default survival policy: the survival set MUST rebuild the sealed object after the complete loss of any one failure domain, provided every remaining volume is intact.
 
-- Field: GF(2^16)
-- Primitive polynomial: `x^16 + x^12 + x^3 + x + 1` (`0x1100B`)
-- Symbols: each pair of slice bytes is one big-endian 16-bit field element
-- Let `k = data_slice_count` and `m = recovery_slice_count`
-- Data evaluation points: `X[j] = j` for `j` from `0` to `k - 1`
-- Recovery evaluation points: `Y[i] = k + i` for `i` from `0` to `m - 1`
-- Cauchy matrix entry: `C[i, j] = 1 / (X[j] XOR Y[i])` in GF(2^16)
-- Recovery slice `i` is the symbol-wise sum, for `j` from `0` to `k - 1`, of `C[i, j]` multiplied by data slice `j`
+To meet that default:
 
-Data slices remain the original container slices. Recovery slices are stored in the recovery set. Decoding MUST treat every slice that is absent or hash-mismatched as an erasure.
+- Placement MUST assign volumes to failure domains so that loss of any one domain leaves enough intact data and recovery slices to rebuild.
+- Recovery capacity MUST be large enough to replace every slice of the largest data volume.
+- At least one PAR2 index copy and enough recovery slices MUST survive the loss of any one failure domain.
+- The manifest MUST survive the loss of any one failure domain, by copies in at least two failure domains.
 
-### 13.3 Recovery set layout
+The user MAY declare a higher `survive_loss_count`. Seal MUST then create enough recovery data, and placement MUST use enough failure domains, to rebuild after that many complete domain losses.
 
-| Field | Size | Description |
-| --- | --- | --- |
-| `magic` | 4 | ASCII `CDSR` |
-| `format_version` | 2 | `1` |
-| `recovery_id` | 2 | `1` |
-| `container_id` | 16 | MUST match the container |
-| `container_len` | 8 | Exact sealed container length |
-| `container_sha256` | 32 | SHA-256 of the exact sealed container |
-| `slice_size` | 4 | Slice length in bytes |
-| `data_slice_count` | 4 | Number of data slices |
-| `recovery_slice_count` | 4 | Number of recovery slices |
-| Repeated `data_slice_count` times: | | |
-| `slice_index` | 4 | Data slice index, starting at `0` |
-| `slice_sha256` | 32 | SHA-256 of that padded data slice |
-| Repeated `recovery_slice_count` times: | | |
-| `slice_index` | 4 | Recovery slice index, starting at `data_slice_count` |
-| `slice_sha256` | 32 | SHA-256 of that recovery slice |
-| `slice_bytes` | `slice_size` | Recovery slice |
+Default PAR2 redundancy that only repairs a damaged file beside its source is insufficient for this policy. The recovery set MUST be sized for volume loss.
 
-The recovery set stores hashes of data slices and the full recovery slices. Data slice bytes stay in the container and are read in order. Data-slice hashes MUST be computed over the padded slice, including the zero padding of the last slice.
+### 15.4 Placement
 
-### 13.4 Repair rules
+Placement writes each public volume to one or more locations and records those locations in the manifest and ledger.
 
-1. If the container length and SHA-256 already match the recovery set, repair MUST NOT rewrite the container.
-2. If the container is missing, truncated, or hash-mismatched, the implementation MUST attempt reconstruction when a recovery set is present.
-3. A data slice is intact only when it is present and matches its recorded `slice_sha256`. A recovery slice is intact only when it is present and matches its recorded `slice_sha256`.
-4. Any slice that is absent or hash-mismatched MUST be treated as an erasure.
-5. If at least `data_slice_count` intact slices remain, reconstruct the padded container, truncate it to `container_len`, and compute SHA-256.
-6. After reconstruction, SHA-256 of the rebuilt container MUST equal `container_sha256`. If it does not, fail closed.
-7. After a matching repair, open MUST still perform authenticated decryption.
-8. If fewer than `data_slice_count` intact slices remain, fail closed.
-9. Recovery-set `container_id` MUST match the container header when a header can be read. If the header is missing, repair MAY proceed from the recovery set alone, and the later header parse MUST still match `container_id`.
-10. If no recovery set is present and the container is damaged, open MUST fail closed.
+Rules:
 
-A recovery set MAY be stored beside the container, on another medium, or in more than one place. The ledger records those locations. The recovery set is not a secret, because it is derived from ciphertext. It MUST still be kept available, because durability depends on it.
+- A volume is an opaque blob with a file name, byte length, and SHA-256.
+- Open platforms MAY store any public volume.
+- The same volume MAY be stored in more than one failure domain.
+- Key files MUST NOT be placed in the same public location as the survival set.
+- Gather MUST be able to rebuild from the surviving locations, without requiring every original location to still exist.
 
-## 14. Ledger
+## 16. Manifest
+
+File extension: `.cdsman`
+
+The manifest is a UTF-8 JSON object. It is not a secret. It MUST contain:
+
+| Field | Meaning |
+| --- | --- |
+| `container_id` | Lowercase hex encoding of the 16-byte identifier |
+| `format_version` | `1` |
+| `algorithm_id` | `1` |
+| `recovery_id` | `1` |
+| `password_required` | Boolean |
+| `compressed` | Boolean |
+| `sealed_len` | Exact sealed-object length |
+| `sealed_sha256` | Lowercase hex SHA-256 of the sealed object |
+| `data_volume_count` | Number of data volumes |
+| `survive_loss_count` | Declared number of failure domains that may be lost |
+| `data_volumes` | Array of `{ "name", "offset", "length", "sha256" }` |
+| `recovery_files` | Array of `{ "name", "length", "sha256" }` for the PAR2 index and recovery volumes |
+
+The manifest MUST NOT contain the data key, the password, key-file contents, or payload contents.
+
+Seal MUST write at least two copies of the manifest, intended for different failure domains. Gather MAY use any intact copy whose `container_id` matches.
+
+## 17. Verification ladder
+
+Rebuild and open MUST apply these checks in order:
+
+1. **PAR2 damage check.** Use PAR2 CRC32 and MD5 to decide which slices and packets are intact. If any data volume is missing or damaged, repair it when enough intact slices remain. Accept a volume only when PAR2 verification succeeds.
+2. **Sealed-object hash.** Reassemble the sealed object from the data volumes and require SHA-256 to equal `sealed_sha256`. Also require each data volume to match the SHA-256 recorded in the manifest.
+3. **Authenticated decryption.** Require AES-256-GCM to accept the header, ciphertext, and tag under the data key.
+
+All three steps MUST succeed. Step 1 proves the volumes match the PAR2 set under PAR2's damage checks. Step 2 proves the sealed bytes are the bytes that were sealed. Step 3 proves the opened payload is the payload that was sealed.
+
+If any step fails, the implementation MUST fail closed.
+
+## 18. Write-once and glass profile
+
+Write-once media, including glass, use the same survival set as open platforms.
+
+Rules:
+
+- A sealed generation is written once. Volumes MUST NOT be updated in place.
+- A later change MUST create a new `container_id` and a new survival set.
+- A broken plate or unreadable region MUST be treated as missing or corrupt slices.
+- Data volumes and the recovery material needed to replace them MUST be written to different plates or failure domains.
+- Slice size and volume size SHOULD suit the medium. PAR2 slice size MUST remain a multiple of 4.
+- After long storage or travel, open MUST gather, PAR2-repair, verify SHA-256, and only then decrypt.
+
+Glass needs no separate cipher. It is a placement and durability profile over the same volumes.
+
+## 19. Ledger
 
 The ledger is a user-owned inventory. It is not a key store.
 
@@ -393,11 +475,13 @@ Each record MUST contain:
 | `created_at` | UTC timestamp |
 | `format_version` | `1` |
 | `algorithm_id` | `1` |
+| `recovery_id` | `1` |
 | `password_required` | Boolean |
-| `container_sha256` | Hex SHA-256 of the sealed container |
-| `container_locations` | One or more URIs or paths |
+| `sealed_sha256` | Hex SHA-256 of the sealed object |
+| `survive_loss_count` | Declared survival policy |
+| `manifest_locations` | One or more URIs or paths |
+| `volume_locations` | Map of volume file name to one or more URIs or paths |
 | `key_file_locations` | One or more URIs or paths |
-| `recovery_locations` | One or more URIs or paths |
 
 Each record MAY contain:
 
@@ -415,9 +499,9 @@ Each record MUST NOT contain:
 
 The software MAY create or update ledger records. The user owns the ledger file. An automated ledger is allowed only as a file or store under the user's control.
 
-The ledger SHOULD be backed up. The user SHOULD protect the ledger, because it reveals where containers and key files are kept. Protection of the ledger MUST use a dedicated ledger secret that is not reused as a container data key or container password.
+The ledger SHOULD be backed up. The user SHOULD protect the ledger, because it reveals where volumes and key files are kept. Protection of the ledger MUST use a dedicated ledger secret that is not reused as a container data key or container password.
 
-## 15. Seal procedure
+## 20. Seal procedure
 
 A conforming seal MUST perform these steps in order:
 
@@ -426,20 +510,24 @@ A conforming seal MUST perform these steps in order:
 3. Generate `container_id`, data key, and payload nonce.
 4. If password mode is selected, read the password, generate salt and wrap nonce, and write a password-mode key file.
 5. If key-file mode is selected, write a key-file-mode key file.
-6. Write the sealed container.
-7. Compute SHA-256 of the sealed container and write the recovery set.
-8. Optionally append a ledger record that contains locations and indicators only.
+6. Write the sealed object.
+7. Split the sealed object into data volumes.
+8. Create the PAR2 recovery set over the data volumes, sized for the survival policy.
+9. Write the manifest copies.
+10. Optionally append a ledger record that contains locations and indicators only.
 
-If any step fails, the implementation MUST NOT report success. Partial output SHOULD be deleted, except that an already written key file MUST NOT be deleted silently if the container write succeeded. In that case the error MUST name the leftover files.
+If any step fails, the implementation MUST NOT report success. Partial output SHOULD be deleted, except that an already written key file MUST NOT be deleted silently if the sealed object write succeeded. In that case the error MUST name the leftover files.
 
-## 16. Open procedure
+The assembled `.cds` file MAY be kept as a local working copy. The public stored form is the survival set.
+
+## 21. Open procedure
 
 A conforming open MUST perform these steps in order:
 
-1. Locate the container and key file. Locate the recovery set when one is available.
-2. If a recovery set is present, apply the repair rules in section 13.4.
-3. If no recovery set is present, continue only with the container bytes as found. Damage that prevents a later successful authentication MUST fail closed.
-4. Parse and validate the container header.
+1. Locate a manifest copy, the key file, and the surviving volumes.
+2. Gather every reachable data volume and PAR2 file named by the manifest.
+3. Apply the verification ladder in section 17 through the sealed-object hash, repairing with PAR2 when needed.
+4. Parse and validate the sealed header.
 5. Parse and validate the key file. Reject mismatched `container_id`, mode, version, or algorithm.
 6. If password mode is set, require the password and unwrap the data key.
 7. Authenticate and decrypt the payload.
@@ -448,61 +536,67 @@ A conforming open MUST perform these steps in order:
 
 The implementation MUST NOT write output files until authentication has succeeded.
 
-Successful completion of step 7 is the proof that the payload is the payload that was sealed under that data key. A matching `container_sha256` is only proof that the container bytes match the bytes that were sealed. Both checks have distinct roles, and open requires authentication even when the hash already matches.
-
-## 17. Error behaviour
+## 22. Error behaviour
 
 The implementation MUST fail closed, with no plaintext output, when any of the following occurs:
 
-- Missing container or key file
-- A recovery set is present and repair fails
+- Missing key file
+- No intact manifest copy
+- Too few surviving volumes to satisfy PAR2 repair
+- PAR2 repair or PAR2 verification fails
+- Reassembled sealed object fails SHA-256
 - Password required and missing, or password unwrap fails
 - Unknown or unsupported format values
-- Header, key file, and recovery set disagree on `container_id`
-- Container authentication fails
-- Recovery cannot rebuild a container whose SHA-256 matches the recovery set
-- A damaged container is presented without a recovery set
+- Header, key file, and manifest disagree on `container_id`
+- Sealed-object authentication fails
 - Archive is malformed or contains illegal paths
 
 Error messages MAY name the failed check. They MUST NOT include key material, passwords, or payload bytes.
 
-## 18. Storage rules
+## 23. Storage rules
 
-- A container MAY be stored in plain sight, including on a third-party host.
-- A recovery set MAY be stored with the container or apart from it. Keeping at least one copy apart from the container improves durability.
-- A key file MUST NOT be stored inside its container.
-- In key-file mode, a key file MUST NOT be stored in the same public location as its container.
-- In password mode, a key file SHOULD still be stored separately from its container.
-- Passwords MUST NOT be stored in the container, key file, recovery set, or ledger.
+- Public volumes and manifests MAY be stored in plain sight, including on third-party hosts and write-once media.
+- Recovery volumes MUST be stored so the survival policy can be met after placement.
+- A key file MUST NOT be stored inside a public volume.
+- In key-file mode, a key file MUST NOT be stored in the same public location as the survival set.
+- In password mode, a key file SHOULD still be stored separately from the survival set.
+- Passwords MUST NOT be stored in the sealed object, key file, volumes, recovery set, manifest, or ledger.
 
-## 19. Conformance
+## 24. Conformance
 
 An implementation conforms to version 1 if it:
 
-- Seals and opens containers exactly as specified
-- Writes key files and recovery sets exactly as specified
+- Seals, gathers, rebuilds, and opens exactly as specified
+- Writes key files, data volumes, PAR2 files, and manifests exactly as specified
 - Implements every MUST and MUST NOT in this document
-- Interoperates on the byte layouts in sections 10 to 13
+- Interoperates on the byte layouts in sections 12 to 14 and on PAR2 recovery sets
 
-A ledger writer conforms if every record obeys section 14.
+A ledger writer conforms if every record obeys section 19.
 
-## 20. Resolved design decisions
+## 25. Resolved design decisions
 
-These decisions remove contradictions in the earlier project notes.
+1. Algorithm choice is a closed, versioned set. Version 1 uses AES-256-GCM, SHA-256, and PAR2.
+2. AES-256-GCM is the quantum-safe cipher for stored objects. Public-key wrapping is deferred.
+3. The user is responsible for secret custody. The software is responsible for safe cryptography, survival-set creation, and fail-closed checks.
+4. PAR2 repairs volumes and checks accidental damage. SHA-256 confirms the sealed bytes. AES-GCM proves the opened payload.
+5. The public drop format is the survival set of data volumes, PAR2 files, and manifests.
+6. Default survival policy is rebuild after loss of any one failure domain.
+7. The ledger stores locations and indicators. It does not store keys or passwords.
+8. Each sealed object gets a new data key and a new key file. Passwords are unique per sealed object by user rule.
+9. Password use is optional. When enabled, both the key file and the password are required.
+10. Write-once glass uses the same volumes, with a write-once placement profile.
+11. Unencrypted source files are outside the recovery path of this format.
 
-1. Algorithm choice is a closed, versioned set. Version 1 uses AES-256-GCM only.
-2. The user is responsible for secret custody. The software is responsible for safe cryptography and fail-closed checks.
-3. Forward error correction repairs bytes. AES-GCM authentication proves the opened payload.
-4. Recovery data is computed over the sealed container, stored in a detached recovery set, and located by the ledger.
-5. The ledger stores locations and indicators. It does not store keys or passwords.
-6. Each container gets a new data key and a new key file. Passwords are unique per container by user rule.
-7. Password use is optional. When enabled, both the key file and the password are required.
-8. Unencrypted source files are outside the recovery path of this format.
-
-## 21. References
+## 26. References
 
 - AES-GCM: NIST SP 800-38D
+- AES: FIPS 197
+- SHA-256: FIPS 180-4
 - Argon2: RFC 9106
+- zlib: RFC 1950
+- NIST post-quantum FAQ: https://csrc.nist.gov/projects/post-quantum-cryptography/faqs
 - Reed-Solomon coding: [J. Plank, CS-03-504](http://web.eecs.utk.edu/~jplank/plank/papers/CS-03-504.html)
+- Reed-Solomon RAID: [J. Plank, SPE-9-97](http://web.eecs.utk.edu/~jplank/plank/papers/SPE-9-97.html)
 - PAR recovery principles: [Parchive](https://en.wikipedia.org/wiki/Parchive)
-- PAR2 specification: [Parity Volume Set Specification](https://parchive.sourceforge.net/docs/specifications/parity-volume-spec/article-spec.html)
+- PAR2 specification: [Parity Volume Set Specification 2.0](https://parchive.sourceforge.net/docs/specifications/parity-volume-spec/article-spec.html)
+- PAR3 specification: [Parity Volume Set Specification v3.0](https://parchive.github.io/doc/Parity_Volume_Set_Specification_v3.0.html)
