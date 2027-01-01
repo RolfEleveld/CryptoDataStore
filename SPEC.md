@@ -645,6 +645,9 @@ Each record MAY contain:
 | `document_sha256` | Hash of the frozen public document |
 | `document_hint` | Non-secret name or citation of the public document |
 | `qr_locations` | Map of QR share file name to one or more URIs or paths |
+| `tool_version` | Public tool version used to seal, such as `1.0.12` |
+| `tool_tag` | Public release tag, such as `v1.0.12` |
+| `tool_commit` | Git commit SHA of the public tool release |
 | `notes` | User comment |
 
 Each record MUST NOT contain:

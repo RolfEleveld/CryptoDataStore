@@ -1,4 +1,5 @@
 bin/
 obj/
+dist/
 samples/out-family-lockbox/
 powershell/CryptoDataStore/lib/

@@ -133,9 +133,70 @@ The ledger stores locations, hashes, the share threshold, and password or docume
 
 Each sealed object gets a new data key and a new share set. A password used in password mode must be unique to that object.
 
+## Versioning
+
+Public releases use `1.0.<build>`. The feature version lives in [`VERSION`](VERSION) and starts at `1.0`. The build number is the GitHub Actions run number of the [Build workflow](.github/workflows/build.yml). That number only increases.
+
+When features or functions change, bump `VERSION` to `1.1`, then `1.2`, and so on. The build number keeps increasing across those feature versions, so `1.1.40` is later than `1.0.39`. Each public release is tagged `v1.0.<build>` and published from `main`.
+
+A local development build uses `1.0.0-dev` unless a build number is supplied:
+
+```powershell
+./build/Build-CdsRelease.ps1
+./build/Build-CdsRelease.ps1 -BuildNumber 12
+```
+
+## Releases and validation
+
+GitHub holds the public copy of each release. The durable check is the recorded commit and the SHA-256 hashes. A version label is only a name for that commit.
+
+Each GitHub release publishes:
+
+| File | Role |
+| --- | --- |
+| `CryptoDataStore-v1.0.<build>.zip` | The public tool, specification, sample, and hash lists |
+| `CryptoDataStore-v1.0.<build>.zip.sha256` | SHA-256 of the zip |
+| `RELEASE.json` | Version, tag, commit, repository, and file hashes |
+| `SHA256SUMS` | SHA-256 of every file inside the zip |
+| `PUBLISHED-SHA256SUMS` | SHA-256 of the published release files |
+
+Enable immutable releases in the repository settings before relying on a published tag as a locked public record. After that setting is on, a published release keeps its tag and files fixed.
+
+Validate a downloaded release:
+
+```powershell
+# 1. Check the zip against the published hash
+Get-FileHash .\CryptoDataStore-v1.0.12.zip -Algorithm SHA256
+Get-Content .\CryptoDataStore-v1.0.12.zip.sha256
+
+# 2. Check every file inside the release, and match the commit and tag on GitHub
+pwsh -File .\Validate-CdsRelease.ps1 -Path .\CryptoDataStore-v1.0.12.zip -CheckGitHub
+```
+
+`Validate-CdsRelease.ps1` recomputes SHA-256 for every file listed in `SHA256SUMS` and `RELEASE.json`. With `-CheckGitHub`, it also asks GitHub whether the recorded commit exists and whether the tag still points at that commit.
+
+The same check can be done by hand:
+
+```powershell
+git clone https://github.com/RolfEleveld/CryptoDataStore.git
+git checkout <commit-from-RELEASE.json>
+Get-FileHash .\CryptoDataStore-v1.0.12.zip -Algorithm SHA256
+```
+
+Keep these lines in the family ledger or on paper:
+
+| Field | Meaning |
+| --- | --- |
+| Repository | `https://github.com/RolfEleveld/CryptoDataStore` |
+| Tag | `v1.0.<build>` |
+| Commit | Full Git commit SHA from `RELEASE.json` |
+| Zip SHA-256 | Hash from `CryptoDataStore-v1.0.<build>.zip.sha256` |
+
+Years later, any surviving copy of the zip can be checked against the written hash. If the hash matches, the tool bytes are the published bytes. The three family shares can then open the lockbox.
+
 ## Status
 
-The repository holds the specification, a PowerShell 7 module that implements the component functions, and the family lockbox sample. Build the core library before importing the module:
+The repository holds the specification, a PowerShell 7 module that implements the component functions, the family lockbox sample, and a versioned GitHub build. Build the core library before importing the module from a source checkout:
 
 ```powershell
 dotnet build .\src\CryptoDataStore.Core\CryptoDataStore.Core.csproj -c Release
@@ -149,6 +210,8 @@ This project is licensed under the MIT License. See [LICENSE](LICENSE).
 ## References
 
 - [SPEC.md](SPEC.md)
+- [VERSION](VERSION)
+- [Validate-CdsRelease.ps1](Validate-CdsRelease.ps1)
 - Reed-Solomon: http://web.eecs.utk.edu/~jplank/plank/papers/CS-03-504.html
 - Reed-Solomon RAID: http://web.eecs.utk.edu/~jplank/plank/papers/SPE-9-97.html
 - PAR2: https://parchive.sourceforge.net/docs/specifications/parity-volume-spec/article-spec.html

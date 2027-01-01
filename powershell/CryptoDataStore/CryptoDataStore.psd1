@@ -1,6 +1,6 @@
 @{
     RootModule = 'CryptoDataStore.psm1'
-    ModuleVersion = '0.1.0'
+    ModuleVersion = '1.0.0'
     GUID = '8c3d2f1a-6b47-4e90-9c2a-1f7d5b8e4a21'
     Author = 'Rolf Eleveld'
     CompanyName = 'BaJoMeRo'

@@ -1,0 +1,90 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $version = ./build/Get-CdsVersion.ps1 -BuildNumber ${{ github.run_number }}
+          "version=$($version.Version)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$($version.Tag)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Version $($version.Version)"
+
+      - name: Build release package
+        shell: pwsh
+        env:
+          CDS_BUILD_NUMBER: ${{ github.run_number }}
+        run: ./build/Build-CdsRelease.ps1 -BuildNumber ${{ github.run_number }}
+
+      - name: Validate release package
+        shell: pwsh
+        run: ./Validate-CdsRelease.ps1 -Path ./dist/CryptoDataStore-${{ steps.version.outputs.tag }}.zip
+
+      - name: Run family lockbox sample
+        shell: pwsh
+        run: |
+          Import-Module ./powershell/CryptoDataStore/CryptoDataStore.psd1 -Force
+          ./samples/FamilyLockbox.ps1
+
+      - name: Upload release package
+        uses: actions/upload-artifact@v4
+        with:
+          name: CryptoDataStore-${{ steps.version.outputs.tag }}
+          path: |
+            dist/CryptoDataStore-${{ steps.version.outputs.tag }}.zip
+            dist/CryptoDataStore-${{ steps.version.outputs.tag }}.zip.sha256
+            dist/RELEASE.json
+            dist/SHA256SUMS
+            dist/PUBLISHED-SHA256SUMS
+
+      - name: Publish GitHub release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ steps.version.outputs.tag }}'
+          $version = '${{ steps.version.outputs.version }}'
+          $zip = "dist/CryptoDataStore-$tag.zip"
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $notes = @"
+          CryptoDataStore $version
+
+          Commit: ${{ github.sha }}
+          Tag: $tag
+          Package SHA-256: $hash
+
+          Validate the download with the steps in README.md.
+          "@
+          gh release create $tag `
+            $zip `
+            "dist/CryptoDataStore-$tag.zip.sha256" `
+            dist/RELEASE.json `
+            dist/SHA256SUMS `
+            dist/PUBLISHED-SHA256SUMS `
+            --title "CryptoDataStore $version" `
+            --notes $notes `
+            --target ${{ github.sha }}

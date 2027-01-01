@@ -218,6 +218,15 @@ function Update-CdsLedger {
         manifest_locations = @($ManifestPath)
         volume_locations = @{}
         share_locations = @{}
+        tool_version = (Import-PowerShellDataFile (Join-Path $PSScriptRoot 'CryptoDataStore.psd1')).ModuleVersion
+    }
+
+    $releasePath = Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'RELEASE.json'
+    if (Test-Path $releasePath) {
+        $release = Get-Content -Raw -Path $releasePath | ConvertFrom-Json
+        $record.tool_version = $release.version
+        $record.tool_tag = $release.tag
+        $record.tool_commit = $release.commit
     }
 
     foreach ($volume in $manifest.data_volumes) {
